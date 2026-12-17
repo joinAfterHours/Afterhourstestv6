@@ -845,7 +845,7 @@ async function ahSharedLoad(el){
  try{const r=await ahClient.from('ah_wall_posts').select('id,author_id,wall_owner_id,body,created_at,media_layout').eq('wall_owner_id',owner).order('created_at',{ascending:false}).limit(50);
  if(!el.isConnected||uid!==ahUser?.id||el.dataset.seq!==seq)return;
  if(r.error)throw r.error;
- out.innerHTML=(r.data||[]).map(p=>'<article><b>'+esc(ahSharedName(p.author_id,owner))+'</b><small> · '+esc(nfHomeTime(p.created_at))+'</small><p>'+esc(p.body)+'</p><div class="ahSharedMedia" data-post="'+esc(p.id)+'" data-layout="'+esc(p.media_layout)+'"></div><div class="ahSharedReactions" data-post="'+esc(p.id)+'"></div>'+((p.author_id===uid||p.wall_owner_id===uid)?'<button onclick="ahSharedDelete(this)" data-post="'+esc(p.id)+'">remove.</button>':'')+'</article>').join('')||'<p class="muted">No visible posts yet.</p>';await Promise.all([ahSharedMediaLoad(el,uid,seq),ahSharedReactionLoad(el,uid,seq)]);
+ out.innerHTML=(r.data||[]).map(p=>'<article><b>'+esc(ahSharedName(p.author_id,owner))+'</b><small> · '+esc(nfHomeTime(p.created_at))+'</small><p>'+esc(p.body)+'</p><div class="ahSharedMedia" data-post="'+esc(p.id)+'" data-layout="'+esc(p.media_layout)+'"></div><div class="ahSharedReactions" data-post="'+esc(p.id)+'"></div><div class="ahSharedComments" data-post="'+esc(p.id)+'" data-owner="'+esc(p.wall_owner_id)+'"></div>'+((p.author_id===uid||p.wall_owner_id===uid)?'<button onclick="ahSharedDelete(this)" data-post="'+esc(p.id)+'">remove.</button>':'')+'</article>').join('')||'<p class="muted">No visible posts yet.</p>';await Promise.all([ahSharedMediaLoad(el,uid,seq),ahSharedReactionLoad(el,uid,seq),ahSharedCommentLoad(el,uid,seq)]);
  }catch(e){if(el.isConnected&&uid===ahUser?.id&&el.dataset.seq===seq)out.textContent='Wall unavailable. Try refreshing.'}
 }
 async function ahSharedPublish(button){
@@ -891,5 +891,30 @@ async function ahSharedReact(b){
  if(r.error)throw r.error;if(uid!==ahUser?.id||!n.isConnected)return;await ahSharedReactionLoad(el,uid,el.dataset.seq);
  }catch(e){if(n.isConnected&&uid===ahUser?.id)status.textContent='Could not save reaction. Check permissions or refresh.'}finally{n.ahBusy=false}
 }
+</script>
+
+<style>.ahSharedComments{margin:8px 0}.ahSharedComments summary{cursor:pointer;font-size:13px}.ahSharedComments .ahComment{border-left:1px solid #383438;padding:7px 8px;margin:5px 0}.ahSharedComments .ahComment p{margin:4px 0}.ahSharedComments button{font-size:12px;padding:5px 9px}.ahSharedComments textarea{min-height:48px}.ahSharedComments .ahCommentReply{color:var(--accent,#e98269);font-size:12px}</style>
+<script>
+async function ahSharedCommentLoad(el,uid,seq){
+ const nodes=[...el.querySelectorAll('.ahSharedComments')];if(!nodes.length)return;
+ const r=await ahClient.from('ah_wall_comments').select('id,post_id,author_id,parent_id,body,created_at').in('post_id',nodes.map(n=>n.dataset.post)).order('created_at',{ascending:true}).limit(1000);
+ if(!el.isConnected||ahUser?.id!==uid||el.dataset.seq!==seq)return;
+ if(r.error){nodes.forEach(n=>n.textContent='Comments unavailable.');return}
+ nodes.forEach(n=>{n.ahComments=(r.data||[]).filter(x=>x.post_id===n.dataset.post);ahSharedCommentRender(n)});
+}
+function ahSharedCommentRender(n){
+ const rows=n.ahComments||[],uid=ahUser?.id,old=n.querySelector('details'),open=old?.open||false,draft=n.querySelector('textarea')?.value||'',parent=n.ahParent||'';
+ const ids=new Set(rows.map(x=>x.id)),children=new Map(),seen=new Set();
+ rows.forEach(x=>{const k=ids.has(x.parent_id)?x.parent_id:'';if(!children.has(k))children.set(k,[]);children.get(k).push(x)});
+ function item(x,depth){if(seen.has(x.id))return '';seen.add(x.id);return '<div class="ahComment" style="margin-left:'+Math.min(depth,3)*9+'px"><b>'+esc(ahSharedName(x.author_id))+'</b> <small>'+esc(nfHomeTime(x.created_at))+'</small>'+(x.parent_id&&!ids.has(x.parent_id)?'<small> · reply to unavailable comment</small>':'')+'<p>'+esc(x.body)+'</p><button data-id="'+esc(x.id)+'" onclick="ahSharedReply(this)">reply.</button>'+((x.author_id===uid||n.dataset.owner===uid)?'<button data-id="'+esc(x.id)+'" onclick="ahSharedCommentDelete(this)">remove.</button>':'')+'</div>'+((children.get(x.id)||[]).map(y=>item(y,depth+1)).join(''))}
+ const markup=(children.get('')||[]).map(x=>item(x,0)).join('');
+ n.innerHTML='<details '+(open?'open':'')+'><summary>'+ahActionIcon('chat')+' '+rows.length+' comment'+(rows.length===1?'':'s')+'</summary><div>'+markup+'</div><div class="ahCommentReply"></div><textarea maxlength="2000" aria-label="Write a comment" placeholder="Add your thoughts…"></textarea><button onclick="ahSharedCommentSend(this)">post comment.</button><small role="status"></small></details>';
+ n.querySelector('textarea').value=draft;n.ahParent=ids.has(parent)?parent:'';ahSharedReplyLabel(n);
+}
+function ahSharedReplyLabel(n){const x=(n.ahComments||[]).find(x=>x.id===n.ahParent);n.querySelector('.ahCommentReply').innerHTML=x?'Replying to '+esc(ahSharedName(x.author_id))+' <button onclick="ahSharedReplyCancel(this)">cancel.</button>':''}
+function ahSharedReply(b){const n=b.closest('.ahSharedComments');n.ahParent=b.dataset.id;ahSharedReplyLabel(n);n.querySelector('textarea').focus()}
+function ahSharedReplyCancel(b){const n=b.closest('.ahSharedComments');n.ahParent='';ahSharedReplyLabel(n)}
+async function ahSharedCommentSend(b){const n=b.closest('.ahSharedComments'),el=n.closest('.ahSharedWall'),uid=ahUser?.id,input=n.querySelector('textarea'),body=input.value.trim(),parent=n.ahParent||null,status=n.querySelector('[role=status]');if(!uid||!body||n.ahBusy)return;n.ahBusy=true;b.disabled=true;status.textContent='Posting…';try{const r=await ahClient.from('ah_wall_comments').insert({post_id:n.dataset.post,author_id:uid,parent_id:parent,body});if(r.error)throw r.error;if(!n.isConnected||uid!==ahUser?.id)return;if(input.value.trim()===body)input.value='';n.ahParent='';await ahSharedCommentLoad(el,uid,el.dataset.seq)}catch(e){if(n.isConnected&&uid===ahUser?.id)status.textContent='Could not comment. Check permissions or refresh.'}finally{n.ahBusy=false;b.disabled=false}}
+async function ahSharedCommentDelete(b){const n=b.closest('.ahSharedComments'),el=n.closest('.ahSharedWall'),uid=ahUser?.id;if(!uid||n.ahBusy||!confirm('Remove this comment and its replies?'))return;n.ahBusy=true;b.disabled=true;try{const r=await ahClient.from('ah_wall_comments').delete().eq('id',b.dataset.id).eq('post_id',n.dataset.post);if(r.error)throw r.error;if(n.isConnected&&uid===ahUser?.id)await ahSharedCommentLoad(el,uid,el.dataset.seq)}catch(e){if(n.isConnected&&uid===ahUser?.id)n.querySelector('[role=status]').textContent='Unable to remove comment.'}finally{n.ahBusy=false;b.disabled=false}}
 </script>
 </html>
