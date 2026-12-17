@@ -837,7 +837,7 @@ function ahSharedWall(owner,preview){
  setTimeout(()=>{if(ahUser?.id!==uid)return;for(const el of document.querySelectorAll('.ahSharedWall'))if(el.dataset.owner===owner&&!el.dataset.loaded){el.dataset.loaded='1';ahSharedLoad(el)}},0);
  return html;
 }
-function ahSharedName(id,owner){if(id===ahUser?.id)return s.name||'You';if(id===fcViewing?.id)return fcViewing.display_name||'Member';return fcMember(id)?.display_name||'Member'}
+function ahSharedName(id,owner){if(id===ahUser?.id)return s.name||'You';if(id===fcViewing?.id)return fcViewing.display_name||'Member';return fcMembers.find(m=>m.id===id)?.display_name||fcResults.find(m=>m.id===id)?.display_name||fcProfiles[id]?.display_name||'Member'}
 async function ahSharedLoad(el){
  if(!el?.isConnected||!ahUser)return;
  const uid=ahUser.id,owner=el.dataset.owner,seq=String(Number(el.dataset.seq||0)+1);el.dataset.seq=seq;
@@ -845,7 +845,7 @@ async function ahSharedLoad(el){
  try{const r=await ahClient.from('ah_wall_posts').select('id,author_id,wall_owner_id,body,created_at,media_layout').eq('wall_owner_id',owner).order('created_at',{ascending:false}).limit(50);
  if(!el.isConnected||uid!==ahUser?.id||el.dataset.seq!==seq)return;
  if(r.error)throw r.error;
- out.innerHTML=(r.data||[]).map(p=>'<article><b>'+esc(ahSharedName(p.author_id,owner))+'</b><small> · '+esc(nfHomeTime(p.created_at))+'</small><p>'+esc(p.body)+'</p><div class="ahSharedMedia" data-post="'+esc(p.id)+'" data-layout="'+esc(p.media_layout)+'"></div>'+((p.author_id===uid||p.wall_owner_id===uid)?'<button onclick="ahSharedDelete(this)" data-post="'+esc(p.id)+'">remove.</button>':'')+'</article>').join('')||'<p class="muted">No visible posts yet.</p>';await ahSharedMediaLoad(el,uid,seq);
+ out.innerHTML=(r.data||[]).map(p=>'<article><b>'+esc(ahSharedName(p.author_id,owner))+'</b><small> · '+esc(nfHomeTime(p.created_at))+'</small><p>'+esc(p.body)+'</p><div class="ahSharedMedia" data-post="'+esc(p.id)+'" data-layout="'+esc(p.media_layout)+'"></div><div class="ahSharedReactions" data-post="'+esc(p.id)+'"></div>'+((p.author_id===uid||p.wall_owner_id===uid)?'<button onclick="ahSharedDelete(this)" data-post="'+esc(p.id)+'">remove.</button>':'')+'</article>').join('')||'<p class="muted">No visible posts yet.</p>';await Promise.all([ahSharedMediaLoad(el,uid,seq),ahSharedReactionLoad(el,uid,seq)]);
  }catch(e){if(el.isConnected&&uid===ahUser?.id&&el.dataset.seq===seq)out.textContent='Wall unavailable. Try refreshing.'}
 }
 async function ahSharedPublish(button){
@@ -865,5 +865,31 @@ function ahSharedChoose(input){const el=input.closest('.ahSharedWall'),files=Arr
 function ahSharedPreview(el){const out=el.querySelector('.ahSharedPreviews');if(!out)return;out.replaceChildren();(el.ahPhotos||[]).forEach((file,i)=>{const b=document.createElement('button'),img=document.createElement('img'),url=URL.createObjectURL(file);b.type='button';img.alt='Selected photo '+(i+1);img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;b.append(img,document.createTextNode('remove.'));b.onclick=()=>{el.ahPhotos=el.ahPhotos.filter((_,j)=>j!==i);ahSharedPreview(el)};out.append(b)})}
 async function ahSharedCompress(file){const url=URL.createObjectURL(file);try{const img=new Image();img.src=url;await img.decode();const scale=Math.min(1,1600/Math.max(img.width,img.height)),cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(img.width*scale));cv.height=Math.max(1,Math.round(img.height*scale));const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);ctx.drawImage(img,0,0,cv.width,cv.height);const blob=await new Promise(resolve=>cv.toBlob(resolve,'image/jpeg',.82));if(!blob||blob.size>5242880)throw Error('Photo too large');return blob}finally{URL.revokeObjectURL(url)}}
 async function ahSharedMediaLoad(el,uid,seq){const nodes=[...el.querySelectorAll('.ahSharedMedia')];if(!nodes.length)return;const valid=()=>el.isConnected&&ahUser?.id===uid&&el.dataset.seq===seq;const r=await ahClient.from('ah_wall_media').select('post_id,storage_path,position').in('post_id',nodes.map(n=>n.dataset.post)).order('position');if(!valid())return;if(r.error){nodes.forEach(n=>n.textContent='Photos unavailable.');return}await Promise.all(nodes.map(async n=>{const rows=(r.data||[]).filter(x=>x.post_id===n.dataset.post);if(!rows.length)return;const urls=await Promise.all(rows.map(async x=>{const q=await ahClient.storage.from('ah-wall-media').createSignedUrl(x.storage_path,60);return q.error?'':q.data?.signedUrl||''}));if(!valid())return;const a=urls.filter(x=>/^https:\/\//i.test(x));if(!a.length){n.textContent='Photos unavailable.';return}const slide=n.dataset.layout==='slideshow';n.innerHTML='<div class="ahWallGallery '+(slide?'slideshow':'collage')+'">'+a.map((x,i)=>'<button '+(slide&&i?'hidden':'')+' onclick="ahWallZoom(this)" aria-label="Enlarge photo '+(i+1)+'"><img alt="Post photo '+(i+1)+'" src="'+esc(x)+'"></button>').join('')+(slide&&a.length>1?'<nav><button onclick="ahWallStep(this,-1)">‹</button><small>1 / '+a.length+'</small><button onclick="ahWallStep(this,1)">›</button></nav>':'')+'</div>'+(a.length<rows.length?'<small>Some photos unavailable.</small>':'')}))}
+</script>
+
+<style>.ahSharedReactions{margin:8px 0}.ahSharedReactions .ahRxButtons{display:flex;flex-wrap:wrap;gap:4px}.ahSharedReactions button{padding:5px 9px;font-size:12px}.ahSharedReactions button[aria-pressed=true]{border-color:var(--accent,#e98269)}.ahSharedReactions details{margin-top:6px}.ahSharedReactions summary{cursor:pointer;font-size:13px}.ahSharedReactions .ahRxNames{font-size:12px;padding:6px 0}</style>
+<script>
+async function ahSharedReactionLoad(el,uid,seq){
+ const nodes=[...el.querySelectorAll('.ahSharedReactions')];if(!nodes.length)return;
+ const r=await ahClient.from('ah_wall_reactions').select('post_id,member_id,reaction').in('post_id',nodes.map(n=>n.dataset.post));
+ if(!el.isConnected||ahUser?.id!==uid||el.dataset.seq!==seq)return;
+ if(r.error){nodes.forEach(n=>n.textContent='Reactions unavailable.');return}
+ nodes.forEach(n=>{n.ahReactions=(r.data||[]).filter(x=>x.post_id===n.dataset.post);ahSharedReactionRender(n)});
+}
+function ahSharedReactionRender(n){
+ const rows=n.ahReactions||[],mine=rows.find(x=>x.member_id===ahUser?.id),counts=new Map();
+ rows.forEach(x=>counts.set(x.reaction,(counts.get(x.reaction)||0)+1));
+ n.innerHTML='<details><summary>'+esc([...counts].map(([k,v])=>k.split(' ')[0]+' '+v).join(' · ')||'0 reactions')+' · who reacted.</summary><div class="ahRxNames">'+(rows.map(x=>'<div>'+esc(x.reaction)+' · '+esc(ahSharedName(x.member_id))+'</div>').join('')||'No reactions yet.')+'</div></details><details><summary>'+ahActionIcon('heart')+' '+esc(mine?.reaction||'react.')+'</summary><div class="ahRxButtons">'+rx.map((x,i)=>'<button data-rx="'+i+'" aria-pressed="'+(mine?.reaction===x)+'" onclick="ahSharedReact(this)">'+esc(x)+'</button>').join('')+'</div></details><small role="status"></small>';
+}
+async function ahSharedReact(b){
+ const n=b.closest('.ahSharedReactions'),el=n.closest('.ahSharedWall'),uid=ahUser?.id,reaction=rx[Number(b.dataset.rx)],post=n.dataset.post;
+ if(!uid||!reaction||n.ahBusy)return;n.ahBusy=true;const status=n.querySelector('small');status.textContent='Saving…';
+ try{const mine=(n.ahReactions||[]).find(x=>x.member_id===uid);let r;
+ if(mine?.reaction===reaction)r=await ahClient.from('ah_wall_reactions').delete().eq('post_id',post).eq('member_id',uid);
+ else if(mine)r=await ahClient.from('ah_wall_reactions').update({reaction}).eq('post_id',post).eq('member_id',uid);
+ else r=await ahClient.from('ah_wall_reactions').insert({post_id:post,member_id:uid,reaction});
+ if(r.error)throw r.error;if(uid!==ahUser?.id||!n.isConnected)return;await ahSharedReactionLoad(el,uid,el.dataset.seq);
+ }catch(e){if(n.isConnected&&uid===ahUser?.id)status.textContent='Could not save reaction. Check permissions or refresh.'}finally{n.ahBusy=false}
+}
 </script>
 </html>
